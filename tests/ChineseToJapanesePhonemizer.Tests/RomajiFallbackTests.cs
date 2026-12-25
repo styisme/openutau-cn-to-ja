@@ -173,7 +173,7 @@ public class RomajiFallbackTests {
                 oto = (UOto)RuntimeHelpers.GetUninitializedObject(typeof(UOto));
                 return true;
             }
-            oto = null;
+            oto = null!;
             return false;
         }
     }
