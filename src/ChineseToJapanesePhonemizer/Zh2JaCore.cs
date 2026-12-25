@@ -718,6 +718,207 @@ namespace OpenUtau.Plugin.Builtin {
             return romaji;
         }
 
+        // ------------------------------------------------------------
+        // v2.4.0 假名 → 罗马音（兼容纯罗马音标注的音源）
+        //
+        // 音素器内部生成的别名一律是假名，纯罗马音标注的 oto.ini
+        // （ka / a k a 这种）匹配不到，于是完全没有声音。
+        // 这里把 RomajiToKana 反向展开成「一个假名 → 若干罗马音写法」，
+        // 让匹配时可以把假名别名降级成罗马音再试一次。
+        // ------------------------------------------------------------
+
+        // 同一假名有多种罗马音写法时（じ = ji / zi），首选拼写放最前面
+        private static readonly Dictionary<string, string> PreferredRomaji = new() {
+            { "じ", "ji" }, { "ぢ", "ji" }, { "し", "shi" }, { "ち", "chi" },
+            { "つ", "tsu" }, { "ふ", "fu" }, { "を", "wo" }, { "ん", "n" },
+            { "ず", "zu" }, { "づ", "zu" },
+        };
+
+        // 训令式/日本式拼写：音源里偶尔出现 si / tu / hu 这类写法，
+        // 只在「反查」时接受，不影响生成方向的罗马音表。
+        private static readonly Dictionary<string, string> ExtraRomajiSpellings = new() {
+            { "し", "si" }, { "ち", "ti" }, { "つ", "tu" }, { "ふ", "hu" },
+            { "ぢ", "di" }, { "づ", "du" }, { "を", "o" },
+            { "しゃ", "sya" }, { "しゅ", "syu" }, { "しょ", "syo" },
+            { "ちゃ", "tya" }, { "ちゅ", "tyu" }, { "ちょ", "tyo" },
+            { "じゃ", "jya" }, { "じゅ", "jyu" }, { "じょ", "jyo" },
+            { "ぢゃ", "dya" }, { "ぢゅ", "dyu" }, { "ぢょ", "dyo" },
+        };
+
+        internal static readonly Dictionary<string, string[]> KanaToRomaji = BuildKanaToRomaji();
+
+        private static Dictionary<string, string[]> BuildKanaToRomaji() {
+            var acc = new Dictionary<string, List<string>>();
+            foreach (var kv in RomajiToKana) {
+                // "N" 和 "n" 是同一个音，只保留 n
+                if (kv.Key == "N") continue;
+                if (!acc.TryGetValue(kv.Value, out var list)) {
+                    acc[kv.Value] = list = new List<string>();
+                }
+                if (!list.Contains(kv.Key)) list.Add(kv.Key);
+            }
+
+            var result = new Dictionary<string, string[]>();
+            foreach (var kv in acc) {
+                var ordered = kv.Value
+                    .OrderBy(s => s.Length)
+                    .ThenBy(s => s, StringComparer.Ordinal)
+                    .ToList();
+                if (PreferredRomaji.TryGetValue(kv.Key, out var preferred)) {
+                    ordered.Remove(preferred);
+                    ordered.Insert(0, preferred);
+                }
+                result[kv.Key] = ordered.ToArray();
+            }
+
+            foreach (var kv in ExtraRomajiSpellings) {
+                if (result.TryGetValue(kv.Key, out var existing)) {
+                    if (!existing.Contains(kv.Value)) {
+                        result[kv.Key] = existing.Append(kv.Value).ToArray();
+                    }
+                } else {
+                    result[kv.Key] = new[] { kv.Value };
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// 把一个假名别名（可能是 みゃ 这种多假名拗音）展开成全部可用的罗马音写法。
+        /// 认不出的字符（片假名、外来符号）直接返回空，交由调用方回退到原别名。
+        /// 结果里同时包含「辅音元音分开」的写法（ka → k a），因为 VCV 音源常这么标注。
+        /// </summary>
+        internal static List<string> ToRomajiCandidates(string kana) {
+            var result = new List<string>();
+            if (string.IsNullOrEmpty(kana)) return result;
+
+            if (KanaToRomaji.TryGetValue(kana, out var whole)) {
+                AddUnique(result, whole);
+            } else {
+                // 贪心最长匹配：先试 3 个假名（拗音），再 2 个、1 个
+                var segments = new List<string[]>();
+                int i = 0;
+                while (i < kana.Length) {
+                    bool matched = false;
+                    for (int len = Math.Min(3, kana.Length - i); len >= 1; len--) {
+                        if (KanaToRomaji.TryGetValue(kana.Substring(i, len), out var variants)) {
+                            segments.Add(variants);
+                            i += len;
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if (!matched) return result;
+                }
+                if (segments.Count == 0) return result;
+
+                var baseForms = segments.Select(s => s[0]).ToArray();
+                AddUnique(result, new[] { string.Concat(baseForms) });
+                // 只对一两段的别名做变体替换，避免组合爆炸（别名一般就是单 mora）
+                if (segments.Count <= 2) {
+                    for (int s = 0; s < segments.Count; s++) {
+                        for (int v = 1; v < segments[s].Length; v++) {
+                            var combo = (string[])baseForms.Clone();
+                            combo[s] = segments[s][v];
+                            AddUnique(result, new[] { string.Concat(combo) });
+                        }
+                    }
+                }
+            }
+
+            // 追加「k a」这种带空格的写法，排在紧凑写法之后
+            int compactCount = result.Count;
+            for (int k = 0; k < compactCount; k++) {
+                string spaced = SpaceSplitRomaji(result[k]);
+                if (spaced != null) AddUnique(result, new[] { spaced });
+            }
+            return result;
+        }
+
+        /// <summary>把 ka 拆成 "k a"（供 a k a 这类 VCV 标注使用）；元音开头或单字符不拆。</summary>
+        private static string SpaceSplitRomaji(string romaji) {
+            if (string.IsNullOrEmpty(romaji) || romaji.Length < 2) return null;
+            if ("aiueon".IndexOf(romaji[0]) >= 0) return null;
+            if (romaji.Contains(" ")) return null;
+            return romaji.Substring(0, 1) + " " + romaji.Substring(1);
+        }
+
+        private static void AddUnique(List<string> list, IEnumerable<string> values) {
+            foreach (var v in values) {
+                if (!string.IsNullOrEmpty(v) && !list.Contains(v)) list.Add(v);
+            }
+        }
+
+        /// <summary>
+        /// 展开一个别名的可替换写法：先 alias_overrides，再罗马音降级。
+        /// 别名按空格分段处理，"a か" → "a ka" / "a k a"（VCV 前缀自动保留），
+        /// "あ R" → "a R"（拖尾）；"-か"、"\*か" 里的 - 和 * 也按前缀处理。
+        /// alias_overrides 的键仍按「最后一段的裸别名」匹配。
+        /// </summary>
+        internal static IEnumerable<string> ExpandAliasVariants(
+                string alias,
+                IDictionary<string, List<string>> overrides,
+                bool romajiFallback) {
+            if (string.IsNullOrEmpty(alias)) yield break;
+
+            var tokens = alias.Split(' ');
+            var emitted = new List<string>();
+            var head = tokens.Length > 1 ? string.Join(" ", tokens, 0, tokens.Length - 1) + " " : "";
+
+            string lastBare = SplitDecoration(tokens[tokens.Length - 1], out string lastDecoration);
+
+            if (overrides != null && overrides.TryGetValue(lastBare, out var alternatives) && alternatives != null) {
+                foreach (var alt in alternatives) {
+                    if (string.IsNullOrEmpty(alt)) continue;
+                    string candidate = head + lastDecoration + alt;
+                    if (candidate != alias && !emitted.Contains(candidate)) {
+                        emitted.Add(candidate);
+                        yield return candidate;
+                    }
+                }
+            }
+
+            if (!romajiFallback) yield break;
+
+            var perToken = new List<string[]>();
+            foreach (var token in tokens) {
+                string bare = SplitDecoration(token, out string decoration);
+                var variants = ToRomajiCandidates(bare);
+                if (variants.Count == 0) variants.Add(bare);
+                perToken.Add(variants.Select(v => decoration + v).ToArray());
+            }
+
+            // 首选组合 + 每个位置各替换一次（别名一般只有 1~3 段，不会爆炸）
+            var baseForms = perToken.Select(v => v[0]).ToArray();
+            string combined = string.Join(" ", baseForms);
+            if (combined != alias && !emitted.Contains(combined)) {
+                emitted.Add(combined);
+                yield return combined;
+            }
+
+            for (int i = 0; i < perToken.Count; i++) {
+                for (int j = 1; j < perToken[i].Length; j++) {
+                    var combo = (string[])baseForms.Clone();
+                    combo[i] = perToken[i][j];
+                    string candidate = string.Join(" ", combo);
+                    if (candidate != alias && !emitted.Contains(candidate)) {
+                        emitted.Add(candidate);
+                        yield return candidate;
+                    }
+                }
+            }
+        }
+
+        /// <summary>剥掉别名段前面的 - / * 装饰，返回裸别名并通过 out 返回装饰串。</summary>
+        private static string SplitDecoration(string token, out string decoration) {
+            decoration = "";
+            if (string.IsNullOrEmpty(token)) return "";
+            int i = 0;
+            while (i < token.Length - 1 && (token[i] == '-' || token[i] == '*')) i++;
+            decoration = token.Substring(0, i);
+            return token.Substring(i);
+        }
+
         internal static string ConvertToJapaneseVowel(string pinyinFinal) {
             if (string.IsNullOrEmpty(pinyinFinal)) return "-";
             if (pinyinFinal == "-" || pinyinFinal == "R") return pinyinFinal;

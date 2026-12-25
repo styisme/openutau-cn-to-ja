@@ -1,0 +1,138 @@
+name: Tests
+
+# 云编译 + 自动化测试：push / PR 都会真编译一遍插件并跑全部单元测试。
+# 每周还会定时跑一次，用来发现 OpenUtau 上游依赖变化导致的编译或匹配行为回归。
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 20 * * 0'   # 每周一 04:00 (Asia/Shanghai)
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  unit-tests:
+    name: Build & unit tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Resolve OpenUtau dependency version
+        id: openutau
+        shell: pwsh
+        run: |
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $headers = @{ "User-Agent" = "openutau-cn-to-ja-tests" }
+          $releases = Invoke-RestMethod -Headers $headers `
+            -Uri "https://api.github.com/repos/stakira/OpenUtau/releases?per_page=10"
+          $release = $releases | Where-Object {
+            $_.assets | Where-Object { $_.name -eq "OpenUtau-win-x64.zip" }
+          } | Select-Object -First 1
+          if (-not $release) { throw "No OpenUtau release with OpenUtau-win-x64.zip found" }
+          "tag=$($release.tag_name)" >> $env:GITHUB_OUTPUT
+          Write-Host "OpenUtau release: $($release.tag_name)"
+
+      - name: Cache OpenUtau reference DLLs
+        uses: actions/cache@v4
+        with:
+          path: src/ChineseToJapanesePhonemizer/*.dll
+          key: openutau-deps-${{ runner.os }}-${{ hashFiles('build/fetch-deps.ps1') }}
+
+      - name: Fetch OpenUtau reference DLLs
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File build/fetch-deps.ps1
+
+      - name: Build solution
+        run: dotnet build openutau-cn-to-ja.slnx -c Release
+
+      - name: Run unit tests
+        run: >
+          dotnet test openutau-cn-to-ja.slnx -c Release --no-build
+          --logger "trx;LogFileName=tests.trx"
+          --collect:"XPlat Code Coverage"
+          --results-directory TestResults
+
+      - name: Summarize results
+        if: always()
+        shell: pwsh
+        run: |
+          $trx = Get-ChildItem -Path TestResults -Filter *.trx -Recurse -ErrorAction SilentlyContinue |
+                 Select-Object -First 1
+          if (-not $trx) {
+            Write-Host "::warning::No trx file found"
+            exit 0
+          }
+          [xml]$doc = Get-Content $trx.FullName -Encoding UTF8
+          $c = $doc.TestRun.ResultSummary.Counters
+          $lines = @(
+            "### 测试结果",
+            "",
+            "| 总计 | 通过 | 失败 | 跳过 |",
+            "| --- | --- | --- | --- |",
+            "| $($c.total) | $($c.passed) | $($c.failed) | $($c.notExecuted) |"
+          )
+          $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Write-Host ($lines -join "`n")
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults/**
+          retention-days: 90
+          if-no-files-found: ignore
+
+  romaji-compat:
+    name: Romaji bank compatibility
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Cache OpenUtau reference DLLs
+        uses: actions/cache@v4
+        with:
+          path: src/ChineseToJapanesePhonemizer/*.dll
+          key: openutau-deps-${{ runner.os }}-${{ hashFiles('build/fetch-deps.ps1') }}
+
+      - name: Fetch OpenUtau reference DLLs
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File build/fetch-deps.ps1
+
+      - name: Build test project
+        run: dotnet build tests/ChineseToJapanesePhonemizer.Tests -c Release
+
+      - name: Romaji fallback tests
+        run: >
+          dotnet test tests/ChineseToJapanesePhonemizer.Tests -c Release --no-build
+          --filter "FullyQualifiedName~RomajiFallbackTests"
+          --logger "console;verbosity=normal"
+
+      - name: Assembly hygiene tests
+        run: >
+          dotnet test tests/ChineseToJapanesePhonemizer.Tests -c Release --no-build
+          --filter "FullyQualifiedName~AssemblyHygieneTests"
+          --logger "console;verbosity=normal"

@@ -1,5 +1,5 @@
 // =====================================================================
-// ChineseToJapanesePhonemizer v2.3.2
+// ChineseToJapanesePhonemizer v2.4.0
 // 让日语音源唱中文歌词的 OpenUtau 音素器
 //
 // 版本历史：
@@ -26,6 +26,8 @@
 //   v2.3.1 修复 SetUp 崩溃；添加 zho 兜底映射；安装程序美化
 //   v2.3.2 修复 OpenUtau Mobile 完全不可用：去掉 System.PlatformID 依赖，
 //          改用 OperatingSystem.IsWindows() + NoInlining 隔离 P/Invoke
+//   v2.4.0 兼容纯罗马音标注的音源：假名别名自动降级为罗马音再匹配；
+//          音符结尾的别名也走 alias_overrides / 罗马音回退
 //
 // 依赖：OpenUtau v0.1.570+ / .NET 10 / YamlDotNet / Serilog
 // =====================================================================
@@ -93,6 +95,11 @@ namespace OpenUtau.Plugin.Builtin {
         // 是否启用通配符 * 过渡音素（对 Defoko 等 CV 音源有效）
         [YamlMember(Alias = "use_wildcard")]
         public bool UseWildcard { get; set; } = true;
+
+        // 音源别名是纯罗马音（ka / a k a）时，自动把假名别名降级成罗马音再匹配。
+        // 默认开启；假名音源不会因此受影响（假名先命中就返回）。
+        [YamlMember(Alias = "romaji_fallback")]
+        public bool RomajiFallback { get; set; } = true;
     }
 
     // =================================================================
@@ -192,6 +199,7 @@ namespace OpenUtau.Plugin.Builtin {
         private string nasalMode = "short";
         private int nasalMs = 120;
         private bool useWildcard = true;
+        private bool romajiFallback = true;
 
         private USinger currentSinger;
 
@@ -211,7 +219,7 @@ namespace OpenUtau.Plugin.Builtin {
             this.currentSinger = singer;
             if (singer == null || !singer.Loaded) return;
 
-            Log.Information($"[ZH to JA v2.3.2] UI compatibility: {(UiCompat.Available ? "available" : "NOT available")}");
+            Log.Information($"[ZH to JA v2.4.0] UI compatibility: {(UiCompat.Available ? "available" : "NOT available")}");
 
             TryLoadConfig(Path.Combine(PluginDir, "zh2ja.yaml"));
             TryLoadConfig(Path.Combine(singer.Location, "zh2ja.yaml"));
@@ -253,8 +261,9 @@ namespace OpenUtau.Plugin.Builtin {
                 if (nasalMs < 30) nasalMs = 30;
                 if (nasalMs > 500) nasalMs = 500;
                 useWildcard = cfg.UseWildcard;
+                romajiFallback = cfg.RomajiFallback;
 
-                Log.Information($"[ZH to JA v2.3.2] Loaded config from {path} (nasal_mode={nasalMode}, nasal_ms={nasalMs}, use_wildcard={useWildcard})");
+                Log.Information($"[ZH to JA v2.4.0] Loaded config from {path} (nasal_mode={nasalMode}, nasal_ms={nasalMs}, use_wildcard={useWildcard})");
             } catch (Exception e) {
                 Log.Error(e, $"Failed to load zh2ja config: {path}");
             }
@@ -663,29 +672,29 @@ namespace OpenUtau.Plugin.Builtin {
         }
 
         protected override List<string> ProcessEnding(Ending ending) {
+            return BuildEndingPhonemes(Zh2JaCore.ConvertToJapaneseVowel(ending.prevV), ending.tone, ending.cc);
+        }
+
+        /// <summary>拖尾音符的音素选择（ProcessEnding 的实现本体，测试可直接调用）。</summary>
+        internal List<string> BuildEndingPhonemes(string prevV, int tone, string[] cc) {
             var phonemes = new List<string>();
-            string prevV = Zh2JaCore.ConvertToJapaneseVowel(ending.prevV);
             if (string.IsNullOrEmpty(prevV)) return phonemes;
 
-            if (ending.cc != null && ending.cc.Length > 0) {
-                foreach (var c in ending.cc) {
+            if (cc != null && cc.Length > 0) {
+                foreach (var c in cc) {
                     if (string.IsNullOrEmpty(c)) continue;
                     string cons = Zh2JaCore.InitialMap.TryGetValue(c, out var jc) ? jc : c;
 
-                    if (HasOtoCached($"{prevV} {cons}", ending.tone)) {
-                        phonemes.Add($"{prevV} {cons}");
-                    } else if (HasOtoCached($"{prevV}{cons}", ending.tone)) {
-                        phonemes.Add($"{prevV}{cons}");
-                    }
+                    // v2.4.0：结尾也走 alias_overrides / 罗马音降级，
+                    // 否则罗马音音源的拖尾（a R / a -）永远匹配不到
+                    string alias = PickExisting(tone, $"{prevV} {cons}", $"{prevV}{cons}");
+                    if (alias != null) phonemes.Add(alias);
                 }
             }
 
             if (phonemes.Count == 0) {
-                if (HasOtoCached($"{prevV} R", ending.tone)) {
-                    phonemes.Add($"{prevV} R");
-                } else if (HasOtoCached($"{prevV} -", ending.tone)) {
-                    phonemes.Add($"{prevV} -");
-                }
+                string alias = PickExisting(tone, $"{prevV} R", $"{prevV} -");
+                if (alias != null) phonemes.Add(alias);
             }
 
             return phonemes;
@@ -751,30 +760,32 @@ namespace OpenUtau.Plugin.Builtin {
         }
 
         private string PickAlias(int tone, params string[] candidates) {
+            string hit = PickExisting(tone, candidates);
+            return hit ?? candidates.Last();
+        }
+
+        /// <summary>
+        /// 在候选里找出真正存在于音源 oto 的别名；每个候选都会追加
+        /// alias_overrides 与罗马音降级写法（v2.4.0）。全都没命中返回 null。
+        /// </summary>
+        private string PickExisting(int tone, params string[] candidates) {
             foreach (var c in candidates) {
+                if (string.IsNullOrEmpty(c)) continue;
                 if (HasOtoCached(c, tone)) return c;
 
                 foreach (var variant in ExpandAliasVariants(c)) {
                     if (variant != c && HasOtoCached(variant, tone)) return variant;
                 }
             }
-            return candidates.Last();
+            return null;
         }
 
         private IEnumerable<string> ExpandAliasVariants(string alias) {
-            if (aliasOverrides.Count == 0) yield break;
+            return Zh2JaCore.ExpandAliasVariants(alias, aliasOverrides, romajiFallback);
+        }
 
-            string bare = alias;
-            string prefix = "";
-            int lastSpace = alias.LastIndexOf(' ');
-            if (lastSpace >= 0 && lastSpace < alias.Length - 1) {
-                bare = alias.Substring(lastSpace + 1);
-                prefix = alias.Substring(0, lastSpace + 1);
-            }
-
-            if (aliasOverrides.TryGetValue(bare, out var alts)) {
-                foreach (var alt in alts) yield return prefix + alt;
-            }
+        internal string PickAliasForTest(int tone, params string[] candidates) {
+            return PickAlias(tone, candidates);
         }
 
         private bool HasOtoCached(string alias, int tone) {

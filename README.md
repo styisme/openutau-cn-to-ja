@@ -4,7 +4,7 @@
 
 > 让日语音源唱中文 —— OpenUtau 音素器插件
 
-[![Version](https://img.shields.io/badge/version-2.3.2-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.4.0-blue.svg)](CHANGELOG.md)
 [![CI](https://github.com/styisme/openutau-cn-to-ja/actions/workflows/ci.yml/badge.svg)](https://github.com/styisme/openutau-cn-to-ja/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg)](#系统要求)
 [![OpenUtau](https://img.shields.io/badge/OpenUtau-v0.1.570%2B-green.svg)](#系统要求)
@@ -277,6 +277,7 @@ v2.1.7 新增功能。对于 Defoko 等纯 CV 音源，插件会自动优先查�
 
 |版本|主要改动|
 |-|-|
+|**v2.4.0**|兼容纯罗马音标注的音源（`ka` / `a k a` / `a R`）；拖尾音符也走别名覆盖；新增云编译自动化测试|
 |**v2.3.2**|修复 OpenUtau Mobile 上音素器完全不可用（System.PlatformID 导致的 TypeLoadException）|
 |**v2.3.1**|安装程序界面美化（向导图片、自定义文案）；添加安装包图标；修复 SetUp 崩溃及 zho 拼音兜底|
 |v2.3.0|数字读法扩展（日期/时间/小数/百分比/千位逗号）；新增单文件 Web 配置编辑器|
