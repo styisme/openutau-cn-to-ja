@@ -14,7 +14,27 @@
 >   发新版时把 `\[Latest]` 头衔移到新条目上，旧条目改为 `## X.Y.Z`。
 >   两个 `\[Latest]` 同时存在时，CI 只取文件中靠上的那一个。
 
-## [Latest] 2.3.1
+## [Latest] 2.3.2
+
+### Fixed
+
+* **修复 OpenUtau Mobile 上音素器完全无法使用**：`SetSinger` 直接抛
+`System.TypeLoadException: Could not resolve type with token 0100004f from typeref
+(expected class 'System.PlatformID' in assembly 'System.Runtime')`，导致任何歌手都
+报 "failed to set singer"、一个音也发不出来。
+根因是 `UiCompat` 用 `Environment.OSVersion.Platform != PlatformID.Win32NT` 判断
+平台；`System.PlatformID` 在 .NET 上是 `System.Runtime` → `System.Runtime.Extensions`
+的转发类型，.NET for Android 运行时里缺少该转发目标，JIT 编译该方法时即失败。
+现在改用 `OperatingSystem.IsWindows()`，并把平台判断与 Win32 P/Invoke 隔离到
+`[MethodImpl(NoInlining)]` 的独立方法里，`try/catch` 放在调用点，
+移动端只会退化为「不使用原生弹窗」，不再影响音素器本身。
+
+### Added
+
+* 新增回归测试 `AssemblyHygieneTests`：扫描编译产物元数据，禁止再出现
+`System.PlatformID` 类型引用，防止同类问题复发。
+
+## 2.3.1
 
 ### Changed
 

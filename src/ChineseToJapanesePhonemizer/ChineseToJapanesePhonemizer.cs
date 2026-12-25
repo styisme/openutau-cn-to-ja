@@ -1,5 +1,5 @@
 // =====================================================================
-// ChineseToJapanesePhonemizer v2.3.1
+// ChineseToJapanesePhonemizer v2.3.2
 // 让日语音源唱中文歌词的 OpenUtau 音素器
 //
 // 版本历史：
@@ -24,6 +24,8 @@
 //   v2.2.2 修复 LightToneChars 误把感叹词当轻声，导致「哦」等字无声
 //   v2.3.0 数字读法扩展：日期/时间/小数/百分比/千位逗号
 //   v2.3.1 修复 SetUp 崩溃；添加 zho 兜底映射；安装程序美化
+//   v2.3.2 修复 OpenUtau Mobile 完全不可用：去掉 System.PlatformID 依赖，
+//          改用 OperatingSystem.IsWindows() + NoInlining 隔离 P/Invoke
 //
 // 依赖：OpenUtau v0.1.570+ / .NET 10 / YamlDotNet / Serilog
 // =====================================================================
@@ -32,6 +34,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using OpenUtau.Api;
@@ -98,6 +101,25 @@ namespace OpenUtau.Plugin.Builtin {
     [Phonemizer("Chinese to Japanese Phonemizer", "ZH to JA", "Deepseek", language: "ZH")]
     public class ChineseToJapanesePhonemizer : SyllableBasedPhonemizer {
 
+        // -----------------------------------------------------------------
+        // 桌面 UI 能力探测（只有 Windows 桌面才需要弹 MessageBox）
+        //
+        // v2.3.1 及以前这里写的是 Environment.OSVersion.Platform != PlatformID.Win32NT。
+        // System.PlatformID 在 .NET Core 里并不在 System.Private.CoreLib，而是由
+        // System.Runtime 门面转发到 System.Runtime.Extensions；.NET for Android
+        // 的应用运行时里没有这个转发目标，于是 JIT 编译「引用它的方法」时直接抛
+        //   TypeLoadException: Could not resolve type with token 0100004f
+        //   from typeref (expected class 'System.PlatformID' in assembly 'System.Runtime')
+        // 这个异常是在方法编译阶段抛出的，方法体内部的 try/catch 抓不到，
+        // 一路冒到 SetSinger，导致音素器在 OpenUtau Mobile 上整体不可用。
+        //
+        // 现在改成 corlib 里一定存在的 OperatingSystem.IsWindows()，并且：
+        //   1) 平台判断与 Win32 探针都放进 [MethodImpl(NoInlining)] 的独立方法，
+        //      移动端永远不会 JIT 到任何 P/Invoke；
+        //   2) try/catch 放在调用方（Check）里，即使被调方法 JIT 阶段抛
+        //      TypeLoadException，也是在调用点抛出、能被接住，
+        //      最坏退化成「没有 UI」而不是整个音素器挂掉。
+        // -----------------------------------------------------------------
         private static class UiCompat {
             private static int _state = -1;
             private static readonly object _lock = new();
@@ -113,14 +135,32 @@ namespace OpenUtau.Plugin.Builtin {
                 }
             }
 
+            // 注意：这个 try 必须包住下面两个方法的「调用」，而不是只包住方法体。
             private static bool Check() {
                 try {
-                    if (Environment.OSVersion.Platform != PlatformID.Win32NT) return false;
+                    if (!IsWindowsPlatform()) return false;
+                    return HasWin32WindowStation();
+                } catch {
+                    return false;
+                }
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static bool IsWindowsPlatform() {
+                // OperatingSystem 系列 API 定义在 System.Private.CoreLib，
+                // 由 System.Runtime 门面直接转发，Android 上也一定可解析。
+                try { return OperatingSystem.IsWindows(); } catch { return false; }
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static bool HasWin32WindowStation() {
+                // 只在 Windows 上被调用；移动端即使被调用也只会拿到
+                // DllNotFoundException 并被这里的 catch 吃掉。
+                try {
                     IntPtr h = LoadLibraryW("user32.dll");
                     if (h == IntPtr.Zero) return false;
                     FreeLibrary(h);
-                    if (GetProcessWindowStation() == IntPtr.Zero) return false;
-                    return true;
+                    return GetProcessWindowStation() != IntPtr.Zero;
                 } catch { return false; }
             }
 
@@ -171,7 +211,7 @@ namespace OpenUtau.Plugin.Builtin {
             this.currentSinger = singer;
             if (singer == null || !singer.Loaded) return;
 
-            Log.Information($"[ZH to JA v2.3.1] UI compatibility: {(UiCompat.Available ? "available" : "NOT available")}");
+            Log.Information($"[ZH to JA v2.3.2] UI compatibility: {(UiCompat.Available ? "available" : "NOT available")}");
 
             TryLoadConfig(Path.Combine(PluginDir, "zh2ja.yaml"));
             TryLoadConfig(Path.Combine(singer.Location, "zh2ja.yaml"));
@@ -214,7 +254,7 @@ namespace OpenUtau.Plugin.Builtin {
                 if (nasalMs > 500) nasalMs = 500;
                 useWildcard = cfg.UseWildcard;
 
-                Log.Information($"[ZH to JA v2.3.1] Loaded config from {path} (nasal_mode={nasalMode}, nasal_ms={nasalMs}, use_wildcard={useWildcard})");
+                Log.Information($"[ZH to JA v2.3.2] Loaded config from {path} (nasal_mode={nasalMode}, nasal_ms={nasalMs}, use_wildcard={useWildcard})");
             } catch (Exception e) {
                 Log.Error(e, $"Failed to load zh2ja config: {path}");
             }
