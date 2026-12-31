@@ -128,11 +128,18 @@ jobs:
           path: build/dist/*.exe
           retention-days: 90
 
+      # 两个 DLL 先收进同一个目录再上传，产物里才是并列的两个文件（不套子目录）
+      - name: Stage plugin DLLs
+        shell: pwsh
+        run: |
+          $dest = "build\dist\plugin"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item "src\ChineseToJapanesePhonemizer\bin\Release\net10.0\MyZHtoJAPlugin.dll" $dest -Force
+          Copy-Item "src\ChineseToJapaneseKanaEdit\bin\Release\net10.0\MyZHtoJAKanaEdit.dll" $dest -Force
+
       - name: Upload plugin DLL artifact
         uses: actions/upload-artifact@v4
         with:
           name: plugin-dll
-          path: |
-            src/ChineseToJapanesePhonemizer/bin/Release/net10.0/MyZHtoJAPlugin.dll
-            src/ChineseToJapaneseKanaEdit/bin/Release/net10.0/MyZHtoJAKanaEdit.dll
+          path: build/dist/plugin/*.dll
           retention-days: 90
