@@ -3,6 +3,9 @@
   <Folder Name="/src/ChineseToJapanesePhonemizer/">
     <Project Path="src/ChineseToJapanesePhonemizer/MyZHtoJAPlugin.csproj" />
   </Folder>
+  <Folder Name="/src/ChineseToJapaneseKanaEdit/">
+    <Project Path="src/ChineseToJapaneseKanaEdit/MyZHtoJAKanaEdit.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ChineseToJapanesePhonemizer.Tests/ChineseToJapanesePhonemizer.Tests.csproj" />
   </Folder>

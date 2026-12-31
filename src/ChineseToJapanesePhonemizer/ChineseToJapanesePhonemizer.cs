@@ -1,5 +1,5 @@
 // =====================================================================
-// ChineseToJapanesePhonemizer v2.4.0
+// ChineseToJapanesePhonemizer v2.5.0
 // 让日语音源唱中文歌词的 OpenUtau 音素器
 //
 // 版本历史：
@@ -28,6 +28,8 @@
 //          改用 OperatingSystem.IsWindows() + NoInlining 隔离 P/Invoke
 //   v2.4.0 兼容纯罗马音标注的音源：假名别名自动降级为罗马音再匹配；
 //          音符结尾的别名也走 alias_overrides / 罗马音回退
+//   v2.5.0 配置/UI 探测抽到 Zh2JaSettings / Zh2JaUi；新增「转换为谐音」共用核心
+//          （Zh2JaKana，由 MyZHtoJAKanaEdit.dll 在右键菜单里调用）
 //
 // 依赖：OpenUtau v0.1.570+ / .NET 10 / YamlDotNet / Serilog
 // =====================================================================
@@ -36,71 +38,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Text;
 using OpenUtau.Api;
 using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
 using Serilog;
-using YamlDotNet.Serialization;
 
 namespace OpenUtau.Plugin.Builtin {
-
-    // =================================================================
-    // YAML 配置结构
-    // =================================================================
-    public class Zh2JaConfig {
-        [YamlMember(Alias = "full_pinyin")]
-        public Dictionary<string, List<string>> FullPinyin { get; set; } = new();
-
-        [YamlMember(Alias = "polyphones")]
-        public Dictionary<string, string> Polyphones { get; set; } = new();
-
-        [YamlMember(Alias = "alias_overrides")]
-        public Dictionary<string, List<string>> AliasOverrides { get; set; } = new();
-
-        [YamlMember(Alias = "ask_polyphone")]
-        public bool AskPolyphone { get; set; } = false;
-
-        [YamlMember(Alias = "polyphone_decisions")]
-        public Dictionary<string, bool> PolyphoneDecisions { get; set; } = new();
-
-        [YamlMember(Alias = "disable_tone3")]
-        public bool DisableTone3 { get; set; } = false;
-
-        [YamlMember(Alias = "disable_light_tone")]
-        public bool DisableLightTone { get; set; } = false;
-
-        [YamlMember(Alias = "disable_tone_timing")]
-        public bool DisableToneTiming { get; set; } = false;
-
-        [YamlMember(Alias = "disable_double_char")]
-        public bool DisableDoubleChar { get; set; } = false;
-
-        [YamlMember(Alias = "disable_vcv")]
-        public bool DisableVcv { get; set; } = false;
-
-        // 鼻音韵尾处理模式：
-        //   none  → 完全省略「ん」
-        //   short → 「ん」只占音符末尾 nasal_ms 毫秒（默认，推荐）
-        //   full  → 保留完整采样
-        [YamlMember(Alias = "nasal_mode")]
-        public string NasalMode { get; set; } = "short";
-
-        // short 模式下「ん」占音符末尾的毫秒数（有下一个音符时会自动 ×1.5）
-        [YamlMember(Alias = "nasal_ms")]
-        public int NasalMs { get; set; } = 120;
-
-        // 是否启用通配符 * 过渡音素（对 Defoko 等 CV 音源有效）
-        [YamlMember(Alias = "use_wildcard")]
-        public bool UseWildcard { get; set; } = true;
-
-        // 音源别名是纯罗马音（ka / a k a）时，自动把假名别名降级成罗马音再匹配。
-        // 默认开启；假名音源不会因此受影响（假名先命中就返回）。
-        [YamlMember(Alias = "romaji_fallback")]
-        public bool RomajiFallback { get; set; } = true;
-    }
 
     // =================================================================
     // 音素器主类
@@ -108,106 +51,35 @@ namespace OpenUtau.Plugin.Builtin {
     [Phonemizer("Chinese to Japanese Phonemizer", "ZH to JA", "Deepseek", language: "ZH")]
     public class ChineseToJapanesePhonemizer : SyllableBasedPhonemizer {
 
-        // -----------------------------------------------------------------
-        // 桌面 UI 能力探测（只有 Windows 桌面才需要弹 MessageBox）
-        //
-        // v2.3.1 及以前这里写的是 Environment.OSVersion.Platform != PlatformID.Win32NT。
-        // System.PlatformID 在 .NET Core 里并不在 System.Private.CoreLib，而是由
-        // System.Runtime 门面转发到 System.Runtime.Extensions；.NET for Android
-        // 的应用运行时里没有这个转发目标，于是 JIT 编译「引用它的方法」时直接抛
-        //   TypeLoadException: Could not resolve type with token 0100004f
-        //   from typeref (expected class 'System.PlatformID' in assembly 'System.Runtime')
-        // 这个异常是在方法编译阶段抛出的，方法体内部的 try/catch 抓不到，
-        // 一路冒到 SetSinger，导致音素器在 OpenUtau Mobile 上整体不可用。
-        //
-        // 现在改成 corlib 里一定存在的 OperatingSystem.IsWindows()，并且：
-        //   1) 平台判断与 Win32 探针都放进 [MethodImpl(NoInlining)] 的独立方法，
-        //      移动端永远不会 JIT 到任何 P/Invoke；
-        //   2) try/catch 放在调用方（Check）里，即使被调方法 JIT 阶段抛
-        //      TypeLoadException，也是在调用点抛出、能被接住，
-        //      最坏退化成「没有 UI」而不是整个音素器挂掉。
-        // -----------------------------------------------------------------
-        private static class UiCompat {
-            private static int _state = -1;
-            private static readonly object _lock = new();
+        // 配置（YAML）实现在 Zh2JaSettings 里，音素器与「转谐音」共用
+        private Zh2JaSettings settings = Zh2JaSettings.CreateDefault();
 
-            public static bool Available {
-                get {
-                    if (_state >= 0) return _state == 1;
-                    lock (_lock) {
-                        if (_state >= 0) return _state == 1;
-                        _state = Check() ? 1 : 0;
-                        return _state == 1;
-                    }
-                }
-            }
+        // 下面这些只是 settings 的只读视图，保持原有代码不动
+        private Dictionary<string, string[]> fullPinyinMap => settings.FullPinyin;
+        private Dictionary<string, string> polyphoneMap => settings.Polyphones;
+        private Dictionary<string, List<string>> aliasOverrides => settings.AliasOverrides;
+        private Dictionary<string, bool> polyphoneDecisions => settings.PolyphoneDecisions;
 
-            // 注意：这个 try 必须包住下面两个方法的「调用」，而不是只包住方法体。
-            private static bool Check() {
-                try {
-                    if (!IsWindowsPlatform()) return false;
-                    return HasWin32WindowStation();
-                } catch {
-                    return false;
-                }
-            }
+        private bool askPolyphone => settings.AskPolyphone;
+        private bool disableTone3 => settings.DisableTone3;
+        private bool disableLightTone => settings.DisableLightTone;
+        private bool disableToneTiming => settings.DisableToneTiming;
+        private bool disableDoubleChar => settings.DisableDoubleChar;
+        private bool disableVcv => settings.DisableVcv;
+        private string nasalMode => settings.NasalMode;
+        private int nasalMs => settings.NasalMs;
+        private bool useWildcard => settings.UseWildcard;
+        private bool romajiFallback => settings.RomajiFallback;
 
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            private static bool IsWindowsPlatform() {
-                // OperatingSystem 系列 API 定义在 System.Private.CoreLib，
-                // 由 System.Runtime 门面直接转发，Android 上也一定可解析。
-                try { return OperatingSystem.IsWindows(); } catch { return false; }
-            }
-
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            private static bool HasWin32WindowStation() {
-                // 只在 Windows 上被调用；移动端即使被调用也只会拿到
-                // DllNotFoundException 并被这里的 catch 吃掉。
-                try {
-                    IntPtr h = LoadLibraryW("user32.dll");
-                    if (h == IntPtr.Zero) return false;
-                    FreeLibrary(h);
-                    return GetProcessWindowStation() != IntPtr.Zero;
-                } catch { return false; }
-            }
-
-            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-            private static extern IntPtr LoadLibraryW(string name);
-            [DllImport("kernel32.dll", SetLastError = true)]
-            private static extern bool FreeLibrary(IntPtr h);
-            [DllImport("user32.dll")]
-            private static extern IntPtr GetProcessWindowStation();
-        }
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = false)]
-        private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
-
-        private readonly Dictionary<string, string[]> fullPinyinMap = new();
-        private readonly Dictionary<string, string> polyphoneMap = new();
-        private readonly Dictionary<string, List<string>> aliasOverrides = new();
         private readonly Dictionary<(string, int), bool> otoCache = new();
         private readonly Dictionary<int, int> noteTones = new();
         private readonly Dictionary<int, bool> lightToneFlags = new();
-        private readonly Dictionary<string, bool> polyphoneDecisions = new();
-
-        private bool askPolyphone = false;
-        private bool disableTone3 = false;
-        private bool disableLightTone = false;
-        private bool disableToneTiming = false;
-        private bool disableDoubleChar = false;
-        private bool disableVcv = false;
-        private string nasalMode = "short";
-        private int nasalMs = 120;
-        private bool useWildcard = true;
-        private bool romajiFallback = true;
 
         private USinger currentSinger;
 
         public ChineseToJapanesePhonemizer() {
             this.vowels = Zh2JaCore.Finals;
             this.consonants = Zh2JaCore.Initials;
-            foreach (var kv in Zh2JaCore.DefaultFullPinyinMap) fullPinyinMap[kv.Key] = kv.Value;
-            foreach (var kv in Zh2JaCore.DefaultPolyphoneMap) polyphoneMap[kv.Key] = kv.Value;
         }
 
         protected override string[] GetVowels() => Zh2JaCore.Finals;
@@ -219,54 +91,12 @@ namespace OpenUtau.Plugin.Builtin {
             this.currentSinger = singer;
             if (singer == null || !singer.Loaded) return;
 
-            Log.Information($"[ZH to JA v2.4.0] UI compatibility: {(UiCompat.Available ? "available" : "NOT available")}");
+            Log.Information($"[ZH to JA v2.5.0] UI compatibility: {(Zh2JaUi.Available ? "available" : "NOT available")}");
 
-            TryLoadConfig(Path.Combine(PluginDir, "zh2ja.yaml"));
-            TryLoadConfig(Path.Combine(singer.Location, "zh2ja.yaml"));
+            settings = Zh2JaSettings.Load(
+                Path.Combine(PluginDir, "zh2ja.yaml"),
+                Path.Combine(singer.Location, "zh2ja.yaml"));
             otoCache.Clear();
-        }
-
-        private void TryLoadConfig(string path) {
-            if (!File.Exists(path)) return;
-            try {
-                var text = File.ReadAllText(path);
-                var cfg = Core.Yaml.DefaultDeserializer.Deserialize<Zh2JaConfig>(text);
-                if (cfg == null) return;
-
-                if (cfg.FullPinyin != null) {
-                    foreach (var kv in cfg.FullPinyin) {
-                        if (kv.Value != null) fullPinyinMap[kv.Key] = kv.Value.ToArray();
-                    }
-                }
-                if (cfg.Polyphones != null) {
-                    foreach (var kv in cfg.Polyphones) polyphoneMap[kv.Key] = kv.Value;
-                }
-                if (cfg.AliasOverrides != null) {
-                    foreach (var kv in cfg.AliasOverrides) {
-                        if (kv.Value != null) aliasOverrides[kv.Key] = kv.Value;
-                    }
-                }
-                if (cfg.PolyphoneDecisions != null) {
-                    foreach (var kv in cfg.PolyphoneDecisions) polyphoneDecisions[kv.Key] = kv.Value;
-                }
-
-                askPolyphone = cfg.AskPolyphone;
-                disableTone3 = cfg.DisableTone3;
-                disableLightTone = cfg.DisableLightTone;
-                disableToneTiming = cfg.DisableToneTiming;
-                disableDoubleChar = cfg.DisableDoubleChar;
-                disableVcv = cfg.DisableVcv;
-                nasalMode = cfg.NasalMode ?? "short";
-                nasalMs = cfg.NasalMs;
-                if (nasalMs < 30) nasalMs = 30;
-                if (nasalMs > 500) nasalMs = 500;
-                useWildcard = cfg.UseWildcard;
-                romajiFallback = cfg.RomajiFallback;
-
-                Log.Information($"[ZH to JA v2.4.0] Loaded config from {path} (nasal_mode={nasalMode}, nasal_ms={nasalMs}, use_wildcard={useWildcard})");
-            } catch (Exception e) {
-                Log.Error(e, $"Failed to load zh2ja config: {path}");
-            }
         }
 
         public override void SetUp(Note[][] groups, UProject project, UTrack track) {
@@ -368,7 +198,7 @@ namespace OpenUtau.Plugin.Builtin {
                     if (polyphoneDecisions.TryGetValue(pattern, out bool cached)) {
                         useCorrection = cached;
                     } else if (askPolyphone) {
-                        useCorrection = AskPolyphoneUser(pattern,
+                        useCorrection = Zh2JaUi.ConfirmPolyphone(pattern,
                             lyrics.Skip(i).Take(len).ToArray(),
                             replacement.Split(' '));
                         polyphoneDecisions[pattern] = useCorrection;
@@ -460,30 +290,6 @@ namespace OpenUtau.Plugin.Builtin {
         }
 
         private bool IsSingleSyllable(string lyric) => Zh2JaCore.ParsePinyin(lyric) != null;
-
-        private bool AskPolyphoneUser(string pattern, string[] original, string[] corrected) {
-            if (!UiCompat.Available) return true;
-
-            try {
-                string origStr = string.Join(" ", original);
-                string corrStr = string.Join(" ", corrected);
-
-                string msg =
-                    $"检测到多音字：\n\n" +
-                    $"  原始识别：{origStr}\n" +
-                    $"  建议修正：{corrStr}\n\n" +
-                    $"是否采用建议读音？\n\n" +
-                    $"「是」= 使用修正读音\n" +
-                    $"「否」= 保持原始识别";
-
-                int result = MessageBoxW(IntPtr.Zero, msg, "ZH to JA - 多音字确认",
-                    0x4 | 0x20 | 0x40000);
-
-                return result == 6;
-            } catch {
-                return true;
-            }
-        }
 
         public override Result Process(Note[] notes, Note? prev, Note? next,
                                        Note? prevNeighbour, Note? nextNeighbour,

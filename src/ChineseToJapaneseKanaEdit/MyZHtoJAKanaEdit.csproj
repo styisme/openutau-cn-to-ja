@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>MyZHtoJAKanaEdit</AssemblyName>
+    <RootNamespace>OpenUtau.Plugin.Builtin</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>CS8632</NoWarn>
+  </PropertyGroup>
+
+  <!-- 共享源码：与音素器编译同一份文件，保证两边算出的假名一致 -->
+  <ItemGroup>
+    <Compile Include="Zh2JaKanaBatchEdit.cs" />
+    <Compile Include="..\ChineseToJapanesePhonemizer\Zh2JaCore.cs" Link="Shared\Zh2JaCore.cs" />
+    <Compile Include="..\ChineseToJapanesePhonemizer\Zh2JaSettings.cs" Link="Shared\Zh2JaSettings.cs" />
+    <Compile Include="..\ChineseToJapanesePhonemizer\Zh2JaUi.cs" Link="Shared\Zh2JaUi.cs" />
+    <Compile Include="..\ChineseToJapanesePhonemizer\Zh2JaKana.cs" Link="Shared\Zh2JaKana.cs" />
+  </ItemGroup>
+
+  <!-- 依赖 DLL 与音素器项目共用（build/fetch-deps.ps1 下载到那个目录） -->
+  <ItemGroup>
+    <Reference Include="OpenUtau.Core">
+      <HintPath>..\ChineseToJapanesePhonemizer\OpenUtau.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Serilog">
+      <HintPath>..\ChineseToJapanesePhonemizer\Serilog.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="YamlDotNet">
+      <HintPath>..\ChineseToJapanesePhonemizer\YamlDotNet.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

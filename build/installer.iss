@@ -45,8 +45,11 @@ Name: "chinese"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
-; 主 DLL（编译产物）
+; 主 DLL（音素器，编译产物）
 Source: "..\src\ChineseToJapanesePhonemizer\bin\Release\net10.0\MyZHtoJAPlugin.dll"; DestDir: "{app}"; Flags: ignoreversion
+
+; 转谐音 DLL（右键菜单入口，编译产物；旧版 OpenUtau 会忽略它）
+Source: "..\src\ChineseToJapaneseKanaEdit\bin\Release\net10.0\MyZHtoJAKanaEdit.dll"; DestDir: "{app}"; Flags: ignoreversion
 
 ; 默认 YAML 配置模板（不覆盖用户已存在的）
 Source: "..\src\ChineseToJapanesePhonemizer\zh2ja.yaml"; DestDir: "{app}"; Flags: onlyifdoesntexist

@@ -12,6 +12,9 @@
   <ItemGroup>
     <Compile Include="ChineseToJapanesePhonemizer.cs" />
     <Compile Include="Zh2JaCore.cs" />
+    <Compile Include="Zh2JaSettings.cs" />
+    <Compile Include="Zh2JaUi.cs" />
+    <Compile Include="Zh2JaKana.cs" />
   </ItemGroup>
 
   <ItemGroup>

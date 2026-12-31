@@ -146,10 +146,9 @@ Write-Host ""
 Write-Info "Building (dotnet build -c Release) ..."
 Write-Host ""
 
-Push-Location $srcDir
-& dotnet build -c Release
+$slnx = (Resolve-Path (Join-Path $PSScriptRoot "..\openutau-cn-to-ja.slnx")).Path
+& dotnet build $slnx -c Release
 $buildExitCode = $LASTEXITCODE
-Pop-Location
 
 Write-Host ""
 
@@ -169,20 +168,28 @@ Write-Ok "Build succeeded"
 $outputDir = Join-Path $srcDir "bin\Release\$Framework"
 $outputDll = Join-Path $outputDir "MyZHtoJAPlugin.dll"
 
+$kanaSrcDir = (Resolve-Path (Join-Path $PSScriptRoot "..\src\ChineseToJapaneseKanaEdit")).Path
+$kanaOutputDll = Join-Path $kanaSrcDir "bin\Release\$Framework\MyZHtoJAKanaEdit.dll"
+
 if (-not (Test-Path $outputDll)) {
     Write-Err "Output not found: $outputDll"
+    exit 1
+}
+if (-not (Test-Path $kanaOutputDll)) {
+    Write-Err "Output not found: $kanaOutputDll"
     exit 1
 }
 
 $dllInfo = Get-Item $outputDll
 $sizeKB = [math]::Round($dllInfo.Length / 1KB, 2)
+$kanaInfo = Get-Item $kanaOutputDll
+$kanaSizeKB = [math]::Round($kanaInfo.Length / 1KB, 2)
 
 Write-Host ""
 Write-Host "---------------------------------------------" -ForegroundColor Green
 Write-Host " Build Output:" -ForegroundColor Green
-Write-Host "   Path: $($dllInfo.FullName)" -ForegroundColor Green
-Write-Host "   Size: $sizeKB KB" -ForegroundColor Green
-Write-Host "   Time: $($dllInfo.LastWriteTime)" -ForegroundColor Green
+Write-Host "   Phonemizer: $($dllInfo.FullName) ($sizeKB KB, $($dllInfo.LastWriteTime))" -ForegroundColor Green
+Write-Host "   Kana edit : $($kanaInfo.FullName) ($kanaSizeKB KB, $($kanaInfo.LastWriteTime))" -ForegroundColor Green
 Write-Host "---------------------------------------------" -ForegroundColor Green
 
 # Warn if other DLLs are in output
@@ -204,10 +211,11 @@ if ($OpenUtauDir -ne "" -and (Test-Path $OpenUtauDir)) {
     }
 
     $targetDll = Join-Path $pluginsDir "MyZHtoJAPlugin.dll"
+    $targetKanaDll = Join-Path $pluginsDir "MyZHtoJAKanaEdit.dll"
 
     $shouldDeploy = $AutoDeploy
     if (-not $shouldDeploy) {
-        $answer = Read-Host "Copy MyZHtoJAPlugin.dll to Plugins folder? (y/N)"
+        $answer = Read-Host "Copy MyZHtoJAPlugin.dll + MyZHtoJAKanaEdit.dll to Plugins folder? (y/N)"
         $shouldDeploy = ($answer -eq "y" -or $answer -eq "Y")
     }
 
@@ -223,12 +231,14 @@ if ($OpenUtauDir -ne "" -and (Test-Path $OpenUtauDir)) {
         }
 
         Copy-Item -Path $outputDll -Destination $targetDll -Force
+        Copy-Item -Path $kanaOutputDll -Destination $targetKanaDll -Force
 
         if (Test-Path $targetDll) {
             $t = Get-Item $targetDll
             $tSizeKB = [math]::Round($t.Length / 1KB, 2)
             Write-Ok "Deployed: $($t.FullName)"
             Write-Ok "Size: $tSizeKB KB"
+            if (Test-Path $targetKanaDll) { Write-Ok "Deployed: $targetKanaDll" }
             Write-Host ""
             Write-Host "Now start OpenUtau and select 'ZH to JA' phonemizer." -ForegroundColor Green
         } else {
@@ -244,6 +254,7 @@ if ($OpenUtauDir -ne "" -and (Test-Path $OpenUtauDir)) {
 Write-Host ""
 Write-Ok "Done."
 Write-Host ""
-Write-Host "Manual deploy: copy the following file to OpenUtau\Plugins\ :" -ForegroundColor Cyan
+Write-Host "Manual deploy: copy the following files to OpenUtau\Plugins\ :" -ForegroundColor Cyan
 Write-Host "  $outputDll" -ForegroundColor Cyan
+Write-Host "  $kanaOutputDll" -ForegroundColor Cyan
 Write-Host ""

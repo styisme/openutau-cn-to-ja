@@ -4,7 +4,7 @@
 
 > 让日语音源唱中文 —— OpenUtau 音素器插件
 
-[![Version](https://img.shields.io/badge/version-2.4.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.5.0-blue.svg)](CHANGELOG.md)
 [![CI](https://github.com/styisme/openutau-cn-to-ja/actions/workflows/ci.yml/badge.svg)](https://github.com/styisme/openutau-cn-to-ja/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg)](#系统要求)
 [![OpenUtau](https://img.shields.io/badge/OpenUtau-v0.1.570%2B-green.svg)](#系统要求)
@@ -30,6 +30,8 @@
 * **通配符 过渡音素** — v2.1.7 新增，改善 Defoko 等 CV 音源的连音效果
 * **YAML 配置** — 用户可自定义完整拼音映射、多音字规则、别名覆盖
 * **标点/数字自动处理** — 标点转空格，数字转拼音（2024 → er ling er si），儿化音合并
+* **一键转谐音（v2.5.0 新增）** — 右键音符 →「外部」→ 整轨/选中音符直接改写成假名，
+  一个音符只放一个假名，多出来的假名自动拆音符
 
 \---
 
@@ -41,6 +43,7 @@
 |操作系统|Windows 10 / 11 (x64)|
 |音源|任何日语音源（CV、VCV、CVVC 均支持）|
 |.NET 运行时|.NET 10 Desktop Runtime（最新 OpenUtau 官方版已自带）|
+|转谐音功能|需要 OpenUtau 支持「外部」批量编辑菜单（右键音符能看到 **外部** 这一项）|
 
 ⚠️ 本插件针对 OpenUtau 官方的 .NET 10 版本编译。如果你使用的是旧版 OpenUtau（.NET 8 时代），**插件将无法加载**，请先升级 OpenUtau。
 
@@ -58,9 +61,9 @@
 
 ### 方式二：手动安装
 
-1. 从 [Releases](https://github.com/styisme/openutau-cn-to-ja/releases) 下载插件 DLL（单文件版 `MyZHtoJAPlugin.dll`）
+1. 从 [Releases](https://github.com/styisme/openutau-cn-to-ja/releases) 下载插件 DLL（`MyZHtoJAPlugin.dll` 音素器 + `MyZHtoJAKanaEdit.dll` 转谐音）
 2. **完全关闭 OpenUtau**
-3. 复制 DLL 到以下位置之一：
+3. 把这两个 DLL 复制到以下位置之一（旧版 OpenUtau 会忽略转谐音那个，不影响音素器）：
 
 `<文档目录>\\\\\\\\\\\\\\\\OpenUtau\\\\\\\\\\\\\\\\Plugins\\\\\\\\\\\\\\\\MyZHtoJAPlugin.dll`
 
@@ -140,7 +143,27 @@
 
 如果音源里没有对应的 \* 采样，插件会自动回退到普通 CV，不会报错。如果觉得某些音源的 \* 采样效果不好，可以在 zh2ja.yaml 里设置 use\_wildcard: false 关闭。
 
-### 7\. 渲染
+### 7\. 一键转谐音（v2.5.0 新增）
+
+想直接看到/改写成假名歌词（比如交给日语音素器唱，或者核对每个字唱成什么音）：
+
+1. 右键该轨道里的**任意一个音符**（或先框选一批音符）
+2. 菜单里展开 **外部**
+3. 选 **「ZH→JA 转谐音（整轨）」** 或 **「ZH→JA 转谐音（选中）」**
+
+转换规则：
+
+* **一个音符只放一个假名**：像「想」(しゃん) 这种两个假名的字，会自动按原音符时值等比拆成
+  「しゃ」+「ん」两个音符，总时值不变
+* **自动跳过**：伴奏标记 `-` / `R` / `+`、已经是假名的音符、带音素提示的词（`好[ha o]`）
+* **多音字照样走上下文**：长大 → じゃん だ，和音素器渲染时读法一致
+* **一次撤销全回退**：整轨转换也只占一步撤销
+* **可重复执行**：已经转成假名的音符不会再被转第二遍
+
+💡 说明：OpenUtau 不允许插件往「轨道头右键菜单」加项目，所以入口在钢琴卷帘的音符右键菜单 → **外部**。
+右键这条轨道里的任何音符，效果就是整轨（含该轨道所有片段）转换。
+
+### 8\. 渲染
 
 填完词后，点击**渲染**按钮。
 
@@ -277,6 +300,7 @@ v2.1.7 新增功能。对于 Defoko 等纯 CV 音源，插件会自动优先查�
 
 |版本|主要改动|
 |-|-|
+|**v2.5.0**|一键转谐音：右键音符 →「外部」→ 整轨/选中写入假名，一个音符一个假名，多余假名自动拆音符|
 |**v2.4.0**|兼容纯罗马音标注的音源（`ka` / `a k a` / `a R`）；拖尾音符也走别名覆盖；新增云编译自动化测试|
 |**v2.3.2**|修复 OpenUtau Mobile 上音素器完全不可用（System.PlatformID 导致的 TypeLoadException）|
 |**v2.3.1**|安装程序界面美化（向导图片、自定义文案）；添加安装包图标；修复 SetUp 崩溃及 zho 拼音兜底|

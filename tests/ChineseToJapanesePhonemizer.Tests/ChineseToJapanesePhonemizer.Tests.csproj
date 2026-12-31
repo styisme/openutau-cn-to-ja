@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -20,6 +20,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\ChineseToJapanesePhonemizer\MyZHtoJAPlugin.csproj" />
+    <ProjectReference Include="..\..\src\ChineseToJapaneseKanaEdit\MyZHtoJAKanaEdit.csproj">
+      <Aliases>KanaEdit</Aliases>
+    </ProjectReference>
     <Reference Include="OpenUtau.Core">
       <HintPath>..\..\src\ChineseToJapanesePhonemizer\OpenUtau.Core.dll</HintPath>
       <Private>false</Private>
@@ -28,6 +31,8 @@
       <HintPath>..\..\src\ChineseToJapanesePhonemizer\OpenUtau.Plugin.Builtin.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <PackageReference Include="csharp-pinyin" Version="1.0.0" />
+    <PackageReference Include="csharp-kana" Version="1.0.2" />
     <Reference Include="YamlDotNet">
       <HintPath>..\..\src\ChineseToJapanesePhonemizer\YamlDotNet.dll</HintPath>
       <Private>false</Private>
