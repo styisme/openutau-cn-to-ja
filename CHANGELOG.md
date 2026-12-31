@@ -21,12 +21,14 @@
 * **一键转换为谐音**：在钢琴卷帘里右键音符 →「外部」→
   「ZH→JA 转谐音（整轨）」/「ZH→JA 转谐音（选中）」，
   把中文歌词直接改写成日语假名，一个音符只放一个假名，多出来的假名自动拆成新音符
-  （新 DLL：`MyZHtoJAKanaEdit.dll`，旧版 OpenUtau 会忽略它，音素器不受影响）
+  （新 DLL：`MyZHtoJAKanaEdit.dll`，按 OpenUtau **v0.1.577.28+** 的 Doc 模型接口编译；
+  更老的宿主加载这个 DLL 时会跳过它，音素器不受影响）
 * 拆音符按原音符时值等比分配，总时值不变，撤销一次全部回退
 * 整轨模式覆盖该轨道的所有片段（Part），不是只转当前片段
 * 转换后自动跳过：伴奏标记（`-` / `R` / `+`）、已有假名的音符、带音素提示（`歌词[音素]`）的音符
-* 新增 `KanaConverterTests`（假名拆分、多音字上下文、时值分配）与
-  `KanaEditAssemblyTests`（校验转谐音程序集的菜单注册契约）
+* 新增 `KanaConverterTests`（假名拆分、多音字上下文、时值分配）、
+  `KanaBatchEditTests`（把假名写回 Doc 片段：单假名改词、多假名拆音符、总时值不变、排序）
+  与 `KanaEditAssemblyTests`（校验转谐音程序集的菜单注册契约）
 
 ### Changed
 

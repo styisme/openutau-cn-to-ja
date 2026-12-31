@@ -9,6 +9,10 @@
     <NoWarn>CS8632</NoWarn>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="ChineseToJapanesePhonemizer.Tests" />
+  </ItemGroup>
+
   <!-- 共享源码：与音素器编译同一份文件，保证两边算出的假名一致 -->
   <ItemGroup>
     <Compile Include="Zh2JaKanaBatchEdit.cs" />
