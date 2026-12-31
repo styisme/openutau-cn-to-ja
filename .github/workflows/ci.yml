@@ -132,5 +132,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: plugin-dll
-          path: src/ChineseToJapanesePhonemizer/bin/Release/net10.0/MyZHtoJAPlugin.dll
+          path: |
+            src/ChineseToJapanesePhonemizer/bin/Release/net10.0/MyZHtoJAPlugin.dll
+            src/ChineseToJapaneseKanaEdit/bin/Release/net10.0/MyZHtoJAKanaEdit.dll
           retention-days: 90
